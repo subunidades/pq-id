@@ -1,0 +1,38 @@
+name: Unpack and test
+
+on:
+  push:
+    branches: [main]
+    paths: ['pq-id.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Unpack
+        run: |
+          if [ ! -f pq-id.zip ]; then
+            echo "No zip, nothing to unpack"
+            exit 0
+          fi
+          unzip -o pq-id.zip -x '.git/*' '.github/*'
+          rm pq-id.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Unpack pq-id.zip"
+          git push
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Test
+        run: bash test.sh
