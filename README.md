@@ -17,6 +17,19 @@ Built from `pqshake-combined`.
 bash test.sh
 ```
 
+## Use the ledger
+
+```
+export GOTOOLCHAIN=go1.27.5
+go run ./cmd/pqid issue emp-001
+go run ./cmd/pqid status emp-001
+go run ./cmd/pqid revoke emp-001
+go run ./cmd/pqid verify
+```
+
+Data is kept in `ledger-data/`, which is not committed to git. Back it up.
+The registrar key there is unencrypted: anyone who has it can rewrite history.
+
 ## Run the demo
 
 ```
@@ -32,7 +45,8 @@ go run ./cmd/pq client greet
 ## Limits
 
 - Prototype only, not independently audited.
-- The ledger is in memory, has a single signer and is not yet served over the network.
+- The ledger has a single signer and is not yet served over the network.
+- The ledger commands need Linux or macOS.
 - Verification cannot detect entries removed from the end of the ledger.
 - Use opaque IDs. Never put personal data in the ledger.
 - Certificates last 24 hours. To reissue, delete `certs/` and run `certs` again.

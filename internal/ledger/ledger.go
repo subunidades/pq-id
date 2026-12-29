@@ -1,4 +1,4 @@
-// Package ledger is a signed, hash-linked, in-memory log of internal identities.
+// Package ledger is a signed, hash-linked log of internal identities.
 // It has one writer (the registrar). It is not a distributed blockchain.
 package ledger
 
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"unicode/utf8"
@@ -66,6 +67,10 @@ type Ledger struct {
 	key     *mldsa.PrivateKey
 	entries []Entry
 	active  map[string]bool
+
+	file   *os.File // nil for an in-memory ledger
+	size   int64
+	broken error // set when the file may no longer match memory
 }
 
 // New starts an empty ledger signed with key.
@@ -93,6 +98,9 @@ func (l *Ledger) Append(action, id string) error {
 		return err
 	}
 	e.Sig = sig
+	if err := l.save(e); err != nil {
+		return err
+	}
 	l.entries = append(l.entries, e)
 	l.active[id] = next[id]
 	return nil
