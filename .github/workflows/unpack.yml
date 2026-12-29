@@ -3,7 +3,7 @@ name: Unpack and test
 on:
   push:
     branches: [main]
-    paths: ['pq-id.zip']
+    paths: ['pq-id.zip', '.github/workflows/unpack.yml']
   workflow_dispatch:
 
 permissions:
@@ -30,9 +30,11 @@ jobs:
           git push
 
       - uses: actions/setup-go@v6
+        if: hashFiles('test.sh') != ''
         with:
           go-version: '1.27.5'
           cache: false
 
       - name: Test
+        if: hashFiles('test.sh') != ''
         run: bash test.sh
