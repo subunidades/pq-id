@@ -36,6 +36,30 @@ func Client(names ...string) Check {
 	}
 }
 
+// NotRevoked refuses a certificate whose name has been revoked.
+// Use it after Client, which verifies the certificate.
+func NotRevoked(revoked func(string) bool) Check {
+	return func(ctx context.Context) error {
+		p, ok := peer.FromContext(ctx)
+		if !ok {
+			return status.Error(codes.Unauthenticated, "no peer")
+		}
+		t, ok := p.AuthInfo.(credentials.TLSInfo)
+		if !ok || len(t.State.VerifiedChains) == 0 {
+			return status.Error(codes.Unauthenticated, "no verified certificate")
+		}
+		if revoked(t.State.VerifiedChains[0][0].Subject.CommonName) {
+			return status.Error(codes.PermissionDenied, "ID revoked")
+		}
+		return nil
+	}
+}
+
+// RefuseStreams rejects all streaming RPCs, which have no policy yet.
+func RefuseStreams(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error {
+	return status.Error(codes.PermissionDenied, "streaming is not allowed")
+}
+
 // Bearer requires "authorization: Bearer <token>". An empty token admits nobody.
 // This is a shared secret, not OAuth2 or JWT verification.
 func Bearer(token string) Check {

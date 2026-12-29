@@ -19,6 +19,9 @@ const (
 	Revoke = "revoke"
 )
 
+// ErrRejected marks a change that the ledger rules do not allow.
+var ErrRejected = errors.New("rejected")
+
 var opts = &mldsa.Options{Context: "pq-id-ledger-v1"}
 
 // Entry is one signed event. ID must be an opaque internal ID, never personal data.
@@ -47,7 +50,7 @@ func (e Entry) hash() []byte {
 // apply enforces the rules: an ID is issued once and revoked at most once.
 func apply(active map[string]bool, action, id string) error {
 	if id == "" || !utf8.ValidString(id) {
-		return errors.New("invalid ID")
+		return fmt.Errorf("%w: invalid ID", ErrRejected)
 	}
 	on, seen := active[id]
 	switch {
@@ -56,7 +59,7 @@ func apply(active map[string]bool, action, id string) error {
 	case action == Revoke && on:
 		active[id] = false
 	default:
-		return fmt.Errorf("cannot %q ID %q", action, id)
+		return fmt.Errorf("%w: cannot %s ID %s", ErrRejected, action, id)
 	}
 	return nil
 }
@@ -111,6 +114,14 @@ func (l *Ledger) Active(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.active[id]
+}
+
+// Revoked reports whether id was issued and then revoked.
+func (l *Ledger) Revoked(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	on, seen := l.active[id]
+	return seen && !on
 }
 
 // Entries returns a copy of the log.

@@ -30,6 +30,17 @@ go run ./cmd/pqid verify
 Data is kept in `ledger-data/`, which is not committed to git. Back it up.
 The registrar key there is unencrypted: anyone who has it can rewrite history.
 
+## Revocation demo
+
+```
+bash demo.sh
+```
+
+Only the `admin` certificate can issue, revoke or read IDs (`pq id ...`).
+A revoked certificate name is refused by the other services.
+The server keeps the ledger in `ledger-data/` (or `PQ_LEDGER_DIR`).
+Stop the server before using `pqid` on the same data.
+
 ## Run the demo
 
 ```
@@ -45,12 +56,12 @@ go run ./cmd/pq client greet
 ## Limits
 
 - Prototype only, not independently audited.
-- The ledger has a single signer and is not yet served over the network.
+- The ledger has a single signer and is served by one server only.
 - The ledger commands need Linux or macOS.
 - Verification cannot detect entries removed from the end of the ledger.
 - Use opaque IDs. Never put personal data in the ledger.
 - Certificates last 24 hours. To reissue, delete `certs/` and run `certs` again.
-- Streaming RPCs are not covered by the access policy.
+- Streaming RPCs are refused.
 
 ## License
 

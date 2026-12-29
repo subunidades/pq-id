@@ -14,9 +14,12 @@ import (
 	"time"
 
 	greeterpb "github.com/subunidades/pq-id/api/greeter/v1"
+	identitypb "github.com/subunidades/pq-id/api/identity/v1"
 	randompb "github.com/subunidades/pq-id/api/random/v1"
 	"github.com/subunidades/pq-id/internal/auth"
 	"github.com/subunidades/pq-id/internal/greeter"
+	"github.com/subunidades/pq-id/internal/identity"
+	"github.com/subunidades/pq-id/internal/ledger"
 	"github.com/subunidades/pq-id/internal/random"
 	"github.com/subunidades/pq-id/pqsec"
 
@@ -49,7 +52,7 @@ func issue(dir string) error {
 	if err := pqsec.Save(srv, dir+"server.pem", dir+"server.key"); err != nil {
 		return err
 	}
-	for _, name := range []string{"alice", "demo-client"} {
+	for _, name := range []string{"alice", "demo-client", "admin"} {
 		c, err := ca.IssueClient(name)
 		if err != nil {
 			return err
@@ -78,14 +81,21 @@ func load(dir, name string) (tls.Certificate, *x509.CertPool, error) {
 }
 
 // newServer is the one place where services and access rules are wired.
-func newServer(creds credentials.TransportCredentials, src random.Source, randomClients []string, token string) *grpc.Server {
+func newServer(creds credentials.TransportCredentials, src random.Source, randomClients []string, token string, ids *ledger.Ledger) *grpc.Server {
+	live := auth.NotRevoked(ids.Revoked)
+	admin := []auth.Check{auth.Client("admin")}
 	policy := map[string][]auth.Check{
-		randompb.Random_Integers_FullMethodName:   {auth.Client(randomClients...)},
-		greeterpb.Greeter_SayHello_FullMethodName: {auth.Client("demo-client"), auth.Bearer(token)},
+		randompb.Random_Integers_FullMethodName:   {auth.Client(randomClients...), live},
+		greeterpb.Greeter_SayHello_FullMethodName: {auth.Client("demo-client"), live, auth.Bearer(token)},
+		identitypb.Identity_Issue_FullMethodName:  admin,
+		identitypb.Identity_Revoke_FullMethodName: admin,
+		identitypb.Identity_Status_FullMethodName: admin,
 	}
-	s := grpc.NewServer(grpc.Creds(creds), grpc.UnaryInterceptor(auth.Enforce(policy)))
+	s := grpc.NewServer(grpc.Creds(creds), grpc.UnaryInterceptor(auth.Enforce(policy)),
+		grpc.StreamInterceptor(auth.RefuseStreams))
 	randompb.RegisterRandomServer(s, &random.Service{Source: src})
 	greeterpb.RegisterGreeterServer(s, greeter.Service{})
+	identitypb.RegisterIdentityServer(s, &identity.Service{Ledger: ids})
 	return s
 }
 
@@ -110,13 +120,22 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	ledgerDir := os.Getenv("PQ_LEDGER_DIR")
+	if ledgerDir == "" {
+		ledgerDir = "ledger-data"
+	}
+	ids, err := ledger.OpenDir(ledgerDir)
+	if err != nil {
+		return err
+	}
+	defer ids.Close()
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	log.Printf("listening on %s", addr)
 	creds := credentials.NewTLS(pqsec.ServerConfig(cert, roots))
-	return newServer(creds, src, allowed, token).Serve(l)
+	return newServer(creds, src, allowed, token, ids).Serve(l)
 }
 
 func dial(name string) (*grpc.ClientConn, error) {
@@ -157,9 +176,33 @@ func callGreeter(ctx context.Context) error {
 	return nil
 }
 
+func callIdentity(ctx context.Context, action, id string) error {
+	conn, err := dial("admin")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	c := identitypb.NewIdentityClient(conn)
+	call := map[string]func(context.Context, *identitypb.IdRequest, ...grpc.CallOption) (*identitypb.IdReply, error){
+		"issue": c.Issue, "revoke": c.Revoke, "status": c.Status,
+	}[action]
+	if call == nil {
+		return errors.New("usage: pq id issue|revoke|status ID")
+	}
+	r, err := call(ctx, &identitypb.IdRequest{Id: id})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s active=%t\n", r.Id, r.Active)
+	return nil
+}
+
 func run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	if len(args) == 3 && args[0] == "id" {
+		return callIdentity(ctx, args[1], args[2])
+	}
 	switch strings.Join(args, " ") {
 	case "certs":
 		return issue(dir)
@@ -170,7 +213,7 @@ func run(args []string) error {
 	case "client greet":
 		return callGreeter(ctx)
 	}
-	return errors.New("usage: pq certs | server | client random | client greet")
+	return errors.New("usage: pq certs | server | client random | client greet | id issue|revoke|status ID")
 }
 
 func main() {

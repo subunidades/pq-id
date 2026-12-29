@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	greeterpb "github.com/subunidades/pq-id/api/greeter/v1"
+	identitypb "github.com/subunidades/pq-id/api/identity/v1"
 	randompb "github.com/subunidades/pq-id/api/random/v1"
+	"github.com/subunidades/pq-id/internal/ledger"
 	"github.com/subunidades/pq-id/internal/random"
 	"github.com/subunidades/pq-id/pqsec"
 
@@ -31,7 +33,17 @@ func TestPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newServer(credentials.NewTLS(pqsec.ServerConfig(srv, ca.Pool())), random.Local, []string{"alice"}, "secret")
+	ids, err := ledger.OpenDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ids.Close()
+	for _, action := range []string{ledger.Issue, ledger.Revoke} {
+		if err := ids.Append(action, "mallory"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newServer(credentials.NewTLS(pqsec.ServerConfig(srv, ca.Pool())), random.Local, []string{"alice", "mallory"}, "secret", ids)
 	go s.Serve(l)
 	defer s.Stop()
 
@@ -41,6 +53,9 @@ func TestPolicy(t *testing.T) {
 	}{
 		{"alice", "random", "", codes.OK},
 		{"eve", "random", "", codes.PermissionDenied},
+		{"mallory", "random", "", codes.PermissionDenied},
+		{"admin", "status", "", codes.OK},
+		{"alice", "status", "", codes.PermissionDenied},
 		{"demo-client", "greet", "Bearer secret", codes.OK},
 		{"demo-client", "greet", "Bearer wrong", codes.Unauthenticated},
 		{"demo-client", "greet", "secret", codes.Unauthenticated},
@@ -62,6 +77,8 @@ func TestPolicy(t *testing.T) {
 		}
 		if tc.method == "random" {
 			_, err = randompb.NewRandomClient(conn).Integers(ctx, &randompb.IntegersRequest{N: 2, Min: 1, Max: 9})
+		} else if tc.method == "status" {
+			_, err = identitypb.NewIdentityClient(conn).Status(ctx, &identitypb.IdRequest{Id: "x"})
 		} else {
 			_, err = greeterpb.NewGreeterClient(conn).SayHello(ctx, &greeterpb.HelloRequest{Name: "x"})
 		}
